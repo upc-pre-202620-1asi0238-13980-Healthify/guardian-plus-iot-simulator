@@ -1,5 +1,6 @@
 """API HTTP de control/monitoreo del simulador y loop de emision de telemetria."""
 
+import json
 import logging
 import random
 import threading
@@ -101,6 +102,8 @@ class SimulatorApi:
         self._loop_enabled.set()
         self._app = Flask(__name__)
         self._register_routes()
+        # el backend avisa cada vinculacion/desvinculacion: no hace falta reiniciar ni llamar /update
+        self._publisher.subscribe(f"{publisher.topic_prefix}/devices/+", self._on_device_change)
 
     # ---------- dispositivos ----------
 
@@ -113,6 +116,28 @@ class SimulatorApi:
         self._generator.sync_devices(devices)
         self._last_update_at = datetime.now(timezone.utc).isoformat()
         self._last_update_error = None
+
+    def _on_device_change(self, topic: str, payload: bytes) -> None:
+        """Aplica un `guardian/devices/linked|unlinked` publicado por el backend."""
+        action = topic.rsplit("/", 1)[-1]
+        try:
+            raw = json.loads(payload)
+            if action == "linked":
+                device = parse_device(raw)
+                self._generator.add_device(device)
+                logger.info("Device %s linked, now simulating %s device(s)",
+                            device.device_id, len(self._generator.device_ids()))
+            elif action == "unlinked":
+                device_id = str(_first(raw, "deviceId", "id"))
+                if self._generator.remove_device(device_id):
+                    logger.info("Device %s unlinked, now simulating %s device(s)",
+                                device_id, len(self._generator.device_ids()))
+            else:
+                logger.debug("Ignored device change %s", topic)
+                return
+            self._last_update_at = datetime.now(timezone.utc).isoformat()
+        except (ValueError, TypeError) as e:
+            logger.warning("Malformed device change on %s: %s", topic, e)
 
     def _devices_payload(self) -> dict:
         devices = self._generator.devices()

@@ -67,6 +67,13 @@ disconnected are counted as failed and shown as such by the CLI. Devices are
 loaded from the backend at startup; if the backend is not up yet, the simulator
 starts anyway and you can load devices by hand or call `update` later.
 
+After that the simulator follows the backend live: it subscribes to
+`guardian/devices/+`, where the backend publishes every link
+(`guardian/devices/linked`) and unlink (`guardian/devices/unlinked`) with the
+`WearableDeviceResource` fields. A device linked from the app starts sending
+telemetry on the next cycle, and an unlinked one stops, with no restart or
+`update` call.
+
 Signals are published to `guardian/<channel>/<deviceId>`, e.g.
 `guardian/vitals/GP-WB-001`:
 

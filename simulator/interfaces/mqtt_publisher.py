@@ -11,7 +11,7 @@ import threading
 import time
 from collections import Counter, deque
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional
 
 import paho.mqtt.client as mqtt
 
@@ -84,6 +84,8 @@ class MqttPublisher:
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_publish = self._on_publish
+        self._client.on_message = self._on_message
+        self._subscriptions: Dict[str, Callable[[str, bytes], None]] = {}
 
         self._lock = threading.Lock()
         self._connected = False
@@ -126,6 +128,11 @@ class MqttPublisher:
             else:
                 self._last_error = f"connect refused: {reason_code}"
         logger.info("MQTT connect to %s:%s -> %s", self._host, self._port, reason_code)
+        if ok:
+            # sesion limpia: las suscripciones se renuevan en cada (re)conexion
+            for topic in list(self._subscriptions):
+                client.subscribe(topic, qos=1)
+                logger.info("MQTT subscribed to %s", topic)
 
     def _on_disconnect(self, client, userdata, *args):
         reason_code = args[1] if len(args) > 1 else (args[0] if args else "unknown")
@@ -145,6 +152,22 @@ class MqttPublisher:
             else:
                 # el ack llego antes de que publish_signal registrara el mid
                 self._early_acks.add(mid)
+
+    # ---------- suscripcion ----------
+
+    def subscribe(self, topic: str, callback: Callable[[str, bytes], None]) -> None:
+        """Escucha un topico (con comodines) y entrega cada mensaje a `callback(topic, payload)`."""
+        self._subscriptions[topic] = callback
+        if self.is_connected:
+            self._client.subscribe(topic, qos=1)
+
+    def _on_message(self, client, userdata, message):
+        for topic, callback in list(self._subscriptions.items()):
+            if mqtt.topic_matches_sub(topic, message.topic):
+                try:
+                    callback(message.topic, message.payload)
+                except Exception as e:  # un mensaje roto no debe tumbar el loop de paho
+                    logger.exception("Error handling %s: %s", message.topic, e)
 
     # ---------- publicacion ----------
 
