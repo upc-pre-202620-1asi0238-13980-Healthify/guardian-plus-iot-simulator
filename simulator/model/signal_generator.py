@@ -120,6 +120,25 @@ class SignalGenerator:
             self._order = [d.device_id for d in devices]
             self._scheduled = [s for s in self._scheduled if s["deviceId"] in incoming]
 
+    def add_device(self, device: Device) -> None:
+        """Suma una pulsera recien vinculada sin tocar el estado de las demas."""
+        with self._lock:
+            state = self._states.get(device.device_id)
+            if state is None:
+                self._states[device.device_id] = DeviceState(device, self._config)
+                self._order.append(device.device_id)
+            else:
+                state.device = device
+
+    def remove_device(self, device_id: str) -> bool:
+        """Quita una pulsera desvinculada y sus señales agendadas. False si no estaba."""
+        with self._lock:
+            if self._states.pop(device_id, None) is None:
+                return False
+            self._order = [d for d in self._order if d != device_id]
+            self._scheduled = [s for s in self._scheduled if s["deviceId"] != device_id]
+            return True
+
     def device_ids(self) -> List[str]:
         with self._lock:
             return list(self._order)
