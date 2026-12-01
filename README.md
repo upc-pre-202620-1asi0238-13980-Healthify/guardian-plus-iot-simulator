@@ -65,7 +65,8 @@ The MQTT connection is made in the background: if the broker is down the simulat
 still starts, keeps retrying and reconnects on its own. Signals published while
 disconnected are counted as failed and shown as such by the CLI. Devices are
 loaded from the backend at startup; if the backend is not up yet, the simulator
-starts anyway and you can load devices by hand or call `update` later.
+starts anyway and retries every 10 seconds until it gets them, so devices linked
+before it started are never left without telemetry.
 
 After that the simulator follows the backend live: it subscribes to
 `guardian/devices/+`, where the backend publishes every link
