@@ -18,6 +18,9 @@ from model.signal_generator import SignalGenerator
 
 logger = logging.getLogger(__name__)
 
+# Cada cuanto reintenta cargar las pulseras mientras el backend no responde
+DEVICE_LOAD_RETRY_SECONDS = 10
+
 # Lima, Peru: punto de partida de las pulseras cuando el backend no informa
 # una ubicacion de referencia para la Safe Zone.
 DEFAULT_HOME_LATITUDE = -12.046374
@@ -317,16 +320,25 @@ class SimulatorApi:
                 logger.exception("Simulation loop error: %s", e)
             time.sleep(1)
 
+    def _load_initial_devices(self, retry_seconds: int = DEVICE_LOAD_RETRY_SECONDS):
+        """Carga las pulseras ya vinculadas. El backend puede tardar en arrancar (o
+        reiniciarse), asi que reintenta hasta lograrlo: sin esta carga, una pulsera
+        vinculada antes de que arranque el simulador nunca emitiria."""
+        while True:
+            try:
+                self._load_devices(self._fetch_devices())
+                logger.info("Loaded %s wearable device(s) from %s",
+                            len(self._generator.device_ids()), self._backend_devices_url)
+                return
+            except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+                self._last_update_error = str(e)
+                logger.warning("Could not load devices from %s (%s), retrying in %ss",
+                               self._backend_devices_url, e, retry_seconds)
+            time.sleep(retry_seconds)
+
     def run(self, host: str = "0.0.0.0", port: int = 5000):
         self._publisher.connect()
-        try:
-            self._load_devices(self._fetch_devices())
-            logger.info("Loaded %s wearable device(s) from %s",
-                        len(self._generator.device_ids()), self._backend_devices_url)
-        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
-            # el backend puede no estar arriba todavia; el CLI puede cargarlos a mano
-            self._last_update_error = str(e)
-            logger.warning("Could not load devices from %s: %s", self._backend_devices_url, e)
+        threading.Thread(target=self._load_initial_devices, daemon=True).start()
         threading.Thread(target=self._simulation_loop, daemon=True).start()
         logger.info("Simulator API listening on %s:%s", host, port)
         self._app.run(host=host, port=port)
